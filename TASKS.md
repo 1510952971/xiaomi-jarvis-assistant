@@ -1,6 +1,6 @@
 # 任务拆解与验收看板：小米手机个人智能管家
 
-> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **5** 项：已完成 `5` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
+> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **6** 项：已完成 `6` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
 
 | 状态 | ID | 阶段 | 任务标题 | 依赖 | 允许改动范围 | 尝试次数 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -9,6 +9,7 @@
 | [x] `done` | `T3` | android-bridge-polish | 优化小米端超级小爱无障碍桥接并发与自检能力 | T2 | `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt`, `android/app/src/main/res/layout/activity_main.xml` | 1 |
 | [x] `done` | `T4` | deploy-audit | 服务器共存部署检查与使用文档收尾 | T3 | `server/docker-compose.yml`, `server/deploy/nginx-jarvis.conf.example`, `README.md`, `android/README.md` | 1 |
 | [x] `done` | `T5` | release-ci | 配置 GitHub 忽略规则与 APK 自动构建发布流水线 | T4 | `.gitignore`, `.github/workflows/build-apk.yml`, `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt` | 1 |
+| [x] `done` | `T6` | release-ci | 修复 GitHub Actions 中 Android SDK 安装步骤（sdkmanager not found） | T5 | `.github/workflows/build-apk.yml` | 1 |
 
 ## 任务详情
 
@@ -41,3 +42,9 @@
 - **验收标准**：.gitignore 正确排除虚拟环境、本地 .env、数据库文件与 Gradle 构建产物；.github/workflows/build-apk.yml 语法合法，包含 contents: write 权限并能构建 app-debug.apk 且发布到 Release 与 Artifact；android/ 清单、依赖与 Kotlin 代码经静态检查无阻断 assembleDebug 的明显问题，且后端 pytest 全量通过
 - **验证命令**：`python3 -c "import yaml; yaml.safe_load(open('.github/workflows/build-apk.yml')); print('WORKFLOW_YAML_OK')" || python3 -c "import pathlib; t=pathlib.Path('.github/workflows/build-apk.yml').read_text(); assert 'assembleDebug' in t and 'jarvis-xiaomi-debug.apk' in t; print('WORKFLOW_OK')"`, `cd server && "/Users/peng/Desktop/项目/omniMatrix AI/apps/api/.venv/bin/pytest" -v`
 - **备注 / 驳回原因**：两阶段验收通过：.gitignore、build-apk.yml与Android配置检查通过，23项pytest全绿
+
+### [x] T6 · 修复 GitHub Actions 中 Android SDK 安装步骤（sdkmanager not found）
+- **目标**：GitHub Actions run 53174375431 的 backend-tests 已通过，但 build-apk 在 ubuntu-24.04 上报错 `sdkmanager: command not found`。请修改 .github/workflows/build-apk.yml：在 Install Android SDK packages 前加入 android-actions/setup-android@v3（或使用 $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 并自动接受 licenses），确保能够成功安装 platforms;android-35 和 build-tools;35.0.0 并完成 :app:assembleDebug。如推送后发现 Kotlin/Gradle 还有编译问题，一并保持构建配置干净。
+- **验收标准**：.github/workflows/build-apk.yml 显式通过 android-actions/setup-android@v3（或正确的 ANDROID_HOME cmdline-tools 路径）提供 sdkmanager 并自动接受协议；YAML 语法合法且保留 artifact 上传与 latest-apk Release 发布步骤
+- **验证命令**：`python3 -c "import pathlib; t=pathlib.Path('.github/workflows/build-apk.yml').read_text(); assert 'setup-android' in t or 'cmdline-tools' in t; assert 'assembleDebug' in t; print('WORKFLOW_FIXED')"`
+- **备注 / 驳回原因**：已加入 android-actions/setup-android@v3，WORKFLOW_FIXED 校验通过

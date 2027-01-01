@@ -143,6 +143,30 @@
       "status": "done",
       "attempts": 1,
       "notes": "两阶段验收通过：.gitignore、build-apk.yml与Android配置检查通过，23项pytest全绿"
+    },
+    {
+      "id": "T6",
+      "phase": "release-ci",
+      "title": "修复 GitHub Actions 中 Android SDK 安装步骤（sdkmanager not found）",
+      "goal": "GitHub Actions run 53174375431 的 backend-tests 已通过，但 build-apk 在 ubuntu-24.04 上报错 `sdkmanager: command not found`。请修改 .github/workflows/build-apk.yml：在 Install Android SDK packages 前加入 android-actions/setup-android@v3（或使用 $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager 并自动接受 licenses），确保能够成功安装 platforms;android-35 和 build-tools;35.0.0 并完成 :app:assembleDebug。如推送后发现 Kotlin/Gradle 还有编译问题，一并保持构建配置干净。",
+      "depends_on": [
+        "T5"
+      ],
+      "scope_files": [
+        ".github/workflows/build-apk.yml"
+      ],
+      "acceptance_criteria": [
+        ".github/workflows/build-apk.yml 显式通过 android-actions/setup-android@v3（或正确的 ANDROID_HOME cmdline-tools 路径）提供 sdkmanager 并自动接受协议",
+        "YAML 语法合法且保留 artifact 上传与 latest-apk Release 发布步骤"
+      ],
+      "verify_commands": [
+        "python3 -c \"import pathlib; t=pathlib.Path('.github/workflows/build-apk.yml').read_text(); assert 'setup-android' in t or 'cmdline-tools' in t; assert 'assembleDebug' in t; print('WORKFLOW_FIXED')\""
+      ],
+      "model_hint": "gpt-6.2-sol-low",
+      "fresh_chat": true,
+      "status": "done",
+      "attempts": 1,
+      "notes": "已加入 android-actions/setup-android@v3，WORKFLOW_FIXED 校验通过"
     }
   ]
 }
