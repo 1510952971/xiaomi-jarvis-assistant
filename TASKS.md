@@ -1,0 +1,43 @@
+# 任务拆解与验收看板：小米手机个人智能管家
+
+> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **5** 项：已完成 `5` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
+
+| 状态 | ID | 阶段 | 任务标题 | 依赖 | 允许改动范围 | 尝试次数 |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| [x] `done` | `T1` | backend-hardening | 后端状态机校验、出行解析增强与测试验证 | - | `server/app/planner.py`, `server/app/routers/tasks.py`, `server/app/skills/travel.py`, `server/tests/test_api_flow.py` | 1 |
+| [x] `done` | `T2` | dot-proactive | 增强 Dot 后台主动时间线与动态改期（replan）能力 | T1 | `server/app/models.py`, `server/app/planner.py`, `server/app/routers/tasks.py`, `server/tests/test_scheduler.py` | 1 |
+| [x] `done` | `T3` | android-bridge-polish | 优化小米端超级小爱无障碍桥接并发与自检能力 | T2 | `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt`, `android/app/src/main/res/layout/activity_main.xml` | 1 |
+| [x] `done` | `T4` | deploy-audit | 服务器共存部署检查与使用文档收尾 | T3 | `server/docker-compose.yml`, `server/deploy/nginx-jarvis.conf.example`, `README.md`, `android/README.md` | 1 |
+| [x] `done` | `T5` | release-ci | 配置 GitHub 忽略规则与 APK 自动构建发布流水线 | T4 | `.gitignore`, `.github/workflows/build-apk.yml`, `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt` | 1 |
+
+## 任务详情
+
+### [x] T1 · 后端状态机校验、出行解析增强与测试验证
+- **目标**：审查并加固后端票务解析与任务状态机边界：1) choose_task_option 仅允许对 waiting_approval 状态任务执行，重复确认或已取消任务应抛出明确冲突状态（API 返回 409）；2) 增强 travel.py 对航班/高铁/时间（如明早/今晚/无年份日期/机场提前量与高铁提前量区分）的解析；3) 补充对应单元测试到 test_api_flow.py。
+- **验收标准**：对 scheduled/cancelled/completed 任务重复调用 POST /api/v1/tasks/{id}/choose 返回 HTTP 409；航班（如 CA1502 / 浦东机场）与高铁使用不同默认缓冲时间，支持明早/今晚/带或不带冒号常见表达；新增单元测试覆盖状态冲突 409 与航班/明早时间解析，且全量 pytest 全部通过
+- **验证命令**：`cd server && SSL_CERT_FILE=$(python3 -c 'import certifi; print(certifi.where())') .venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -q -r requirements.txt && .venv/bin/pytest -v`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改4个允许文件，19项pytest全部通过
+
+### [x] T2 · 增强 Dot 后台主动时间线与动态改期（replan）能力
+- **目标**：让后台管家更接近 ChatGPT Dot 的持续主动能力：1) 选定跨天出行方案后，除出发前30分钟复查与出发提醒外，增加“前夜 21:00 物品/天气提醒”定时任务（仅当该时间仍在未来且早于出发前2小时）；2) 新增 POST /api/v1/tasks/{task_id}/replan 接口，支持外部条件变化（如突发堵车/延误分钟数）后重新生成方案、取消旧 pending jobs 并置回 waiting_approval 推送新方案通知；3) 在 test_scheduler.py 补充测试。
+- **验收标准**：跨天行程选定方案后自动生成 eve_reminder（前夜提醒）、pre_departure_check 与 departure_reminder；POST /api/v1/tasks/{task_id}/replan 能取消旧 pending scheduled_jobs，更新备选方案并下发新的 SHOW_PLAN_NOTIFICATION；test_scheduler.py 覆盖前夜提醒与 replan 流程，全量 pytest 通过
+- **验证命令**：`cd server && "/Users/peng/Desktop/项目/omniMatrix AI/apps/api/.venv/bin/pytest" -v`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改4个允许文件，23项pytest全部通过
+
+### [x] T3 · 优化小米端超级小爱无障碍桥接并发与自检能力
+- **目标**：审查并优化小米安卓客户端核心稳定性与自检能力：1) SuperXiaoAiBridgeService 增加指令执行状态回调（不再假定立即成功）、单任务串行保护防止同时注入两条指令、正确回收 AccessibilityNodeInfo 防止泄漏；2) DeviceActionExecutor 调用超级小爱时挂起等待真实回执或超时反馈；3) MainActivity 增加“测试超级小爱桥接”与“自启动/省电策略说明”快捷跳转按钮。
+- **验收标准**：SuperXiaoAiBridgeService 具备串行锁或队列防止并发覆盖，且在找不到输入框/发送按钮时回调真实失败原因；AccessibilityNodeInfo 遍历过程中合理释放临时节点引用；MainActivity 提供快捷自检入口且 XML 布局与 ViewBinding ID 一一对应
+- **验证命令**：`python3 -c "import xml.etree.ElementTree as ET; ET.parse('android/app/src/main/AndroidManifest.xml'); ET.parse('android/app/src/main/res/layout/activity_main.xml'); print('XML OK')"`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改4个允许文件，实现串行指令保护、节点回收、6秒超时真实回执与小米自检入口，XML校验通过
+
+### [x] T4 · 服务器共存部署检查与使用文档收尾
+- **目标**：审查 server/docker-compose.yml、nginx-jarvis.conf.example、README.md 与 android/README.md 的一致性，补全 Docker 非 root 数据目录授权提示（UID 18790）与 Mac/云服务器切换说明，运行终验测试确认全部通过。
+- **验收标准**：文档与实际环境变量、端口 18790、API 路径、Docker UID 18790 目录权限说明完全一致；Nginx 反代示例正确覆盖 REST 与 /ws/device WebSocket；全量 pytest 终验通过
+- **验证命令**：`cd server && "/Users/peng/Desktop/项目/omniMatrix AI/apps/api/.venv/bin/pytest" -v`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改4个允许文件，23项pytest、docker compose config（含.env示例）及Android XML校验均通过
+
+### [x] T5 · 配置 GitHub 忽略规则与 APK 自动构建发布流水线
+- **目标**：为项目配置推送到 GitHub 并自动产出可下载 Android APK 安装包的流水线：1) 新增根目录 .gitignore（排除 .env、server/.venv、server/data/*.db、__pycache__、.pytest_cache、android/.gradle、android/**/build、.DS_Store 等）；2) 审查 android/ 全量资源与 Kotlin 代码是否存在会导致 Gradle assembleDebug 失败的问题（例如 Manifest icon/属性、依赖声明、Kotlin 编译问题）并修复；3) 新增 .github/workflows/build-apk.yml，使用 JDK 17 + Gradle 8.9 构建 :app:assembleDebug，将生成的 APK（重命名为 jarvis-xiaomi-debug.apk）上传为 Workflow Artifact 并通过 GITHUB_TOKEN 发布/更新到 GitHub Release（tag: latest-apk），同时跑后端 pytest 确保无回归。
+- **验收标准**：.gitignore 正确排除虚拟环境、本地 .env、数据库文件与 Gradle 构建产物；.github/workflows/build-apk.yml 语法合法，包含 contents: write 权限并能构建 app-debug.apk 且发布到 Release 与 Artifact；android/ 清单、依赖与 Kotlin 代码经静态检查无阻断 assembleDebug 的明显问题，且后端 pytest 全量通过
+- **验证命令**：`python3 -c "import yaml; yaml.safe_load(open('.github/workflows/build-apk.yml')); print('WORKFLOW_YAML_OK')" || python3 -c "import pathlib; t=pathlib.Path('.github/workflows/build-apk.yml').read_text(); assert 'assembleDebug' in t and 'jarvis-xiaomi-debug.apk' in t; print('WORKFLOW_OK')"`, `cd server && "/Users/peng/Desktop/项目/omniMatrix AI/apps/api/.venv/bin/pytest" -v`
+- **备注 / 驳回原因**：两阶段验收通过：.gitignore、build-apk.yml与Android配置检查通过，23项pytest全绿

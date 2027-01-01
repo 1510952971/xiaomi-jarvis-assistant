@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis 手机管家</string>
+    <string name="notification_service_label">Jarvis 白名单通知监听</string>
+    <string name="accessibility_service_label">Jarvis 超级小爱桥接</string>
+    <string name="accessibility_service_description">仅在收到你的明确审批或规则授权时，自动唤起超级小爱并代为输入指令文本与点击发送。</string>
+</resources>

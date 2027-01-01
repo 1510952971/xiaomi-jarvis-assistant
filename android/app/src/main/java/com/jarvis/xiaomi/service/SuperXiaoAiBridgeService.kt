@@ -1,0 +1,269 @@
+package com.jarvis.xiaomi.service
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.util.LruCache
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.annotation.MainThread
+
+class SuperXiaoAiBridgeService : AccessibilityService() {
+
+    enum class CommandResult(val code: String) {
+        SENT("xiaoai_command_sent"),
+        BUSY("xiaoai_bridge_busy"),
+        DISCONNECTED("xiaoai_bridge_disconnected"),
+        INTERRUPTED("xiaoai_bridge_interrupted"),
+        LAUNCH_FAILED("xiaoai_launch_failed"),
+        WINDOW_UNAVAILABLE("xiaoai_window_unavailable"),
+        INPUT_NOT_FOUND("xiaoai_input_not_found"),
+        INPUT_REJECTED("xiaoai_input_rejected"),
+        INPUT_CHANGED("xiaoai_input_changed"),
+        SEND_NOT_FOUND("xiaoai_send_button_not_found"),
+        SEND_REJECTED("xiaoai_send_click_rejected"),
+        BRIDGE_ERROR("xiaoai_bridge_error"),
+    }
+
+    private class Command(
+        val text: String,
+        val actionId: String?,
+        callback: (CommandResult) -> Unit,
+    ) {
+        val callbacks = mutableSetOf(callback)
+    }
+
+    // The active command, its callbacks and all window operations live on the main looper.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val completedActions = LruCache<String, CommandResult>(64)
+    private var active: Command? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    override fun onInterrupt() {
+        active?.let { finish(it, CommandResult.INTERRUPTED) }
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        disconnect()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        disconnect()
+        super.onDestroy()
+    }
+
+    @MainThread
+    fun executeCommand(command: String, actionId: String?, callback: (CommandResult) -> Unit) {
+        if (instance !== this) {
+            callback(CommandResult.DISCONNECTED)
+            return
+        }
+        actionId?.let { completedActions.get(it) }?.let {
+            callback(it)
+            return
+        }
+        val running = active
+        if (running != null) {
+            if (actionId != null && running.actionId == actionId) {
+                running.callbacks += callback
+            } else {
+                callback(CommandResult.BUSY)
+            }
+            return
+        }
+
+        val request = Command(command, actionId, callback)
+        active = request
+        try {
+            if (launchSuperXiaoAi()) {
+                schedule(request, 900L) { inject(request, RETRIES) }
+            } else {
+                finish(request, CommandResult.LAUNCH_FAILED)
+            }
+        } catch (error: RuntimeException) {
+            reportError(request, error)
+        }
+    }
+
+    @MainThread
+    fun stopWaiting(callback: (CommandResult) -> Unit) {
+        val request = active ?: return
+        if (request.callbacks.remove(callback) && request.callbacks.isEmpty()) {
+            active = null
+            mainHandler.removeCallbacksAndMessages(request)
+        }
+    }
+
+    private fun disconnect() {
+        if (instance === this) instance = null
+        active?.let { finish(it, CommandResult.DISCONNECTED) }
+    }
+
+    private fun finish(request: Command, result: CommandResult) {
+        if (active !== request) return
+        active = null
+        mainHandler.removeCallbacksAndMessages(request)
+        request.actionId?.let { completedActions.put(it, result) }
+        request.callbacks.forEach { it(result) }
+    }
+
+    private fun schedule(request: Command, delayMillis: Long, step: () -> Unit) {
+        mainHandler.postAtTime({
+            if (active === request) {
+                try {
+                    step()
+                } catch (error: RuntimeException) {
+                    reportError(request, error)
+                }
+            }
+        }, request, SystemClock.uptimeMillis() + delayMillis)
+    }
+
+    private fun reportError(request: Command, error: RuntimeException) {
+        Log.w(TAG, "Super XiaoAI bridge operation failed", error)
+        finish(request, CommandResult.BRIDGE_ERROR)
+    }
+
+    private fun launchSuperXiaoAi(): Boolean {
+        val voiceIntent = Intent(ACTION_VOICE_ASSIST)
+            .setPackage(XIAOAI_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { startActivity(voiceIntent) }.isSuccess) return true
+
+        // A package-scoped launcher intent also works when package visibility limits queries.
+        val launcherIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(XIAOAI_PACKAGE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { startActivity(launcherIntent) }.isSuccess
+    }
+
+    private fun inject(request: Command, retries: Int) {
+        val result = withXiaoAiRoot { root ->
+            val entered = withMatchingNode(root, { it.isEditable && it.isVisibleToUser }) { input ->
+                val args = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, request.text)
+                }
+                input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }
+            when (entered) {
+                true -> null
+                false -> CommandResult.INPUT_REJECTED
+                null -> {
+                    if (retries > 0) {
+                        withMatchingNode(root, { hasControlLabel(it, KEYBOARD_LABELS) }) {
+                            it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        }
+                    }
+                    CommandResult.INPUT_NOT_FOUND
+                }
+            }
+        }
+
+        if (result == null) {
+            schedule(request, 250L) { send(request, RETRIES) }
+        } else if (retries > 0) {
+            schedule(request, RETRY_DELAY_MS) { inject(request, retries - 1) }
+        } else {
+            finish(request, result)
+        }
+    }
+
+    private fun send(request: Command, retries: Int) {
+        val result = withXiaoAiRoot { root ->
+            val inputMatches = withMatchingNode(root, { it.isEditable && it.isVisibleToUser }) {
+                it.text?.toString() == request.text
+            }
+            if (inputMatches != true) {
+                return@withXiaoAiRoot if (inputMatches == null) {
+                    CommandResult.INPUT_NOT_FOUND
+                } else {
+                    CommandResult.INPUT_CHANGED
+                }
+            }
+            val clicked = withMatchingNode(root, ::isSendButton) {
+                it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            when (clicked) {
+                true -> CommandResult.SENT
+                false -> CommandResult.SEND_REJECTED
+                null -> CommandResult.SEND_NOT_FOUND
+            }
+        }
+        if (result == CommandResult.SENT || result == CommandResult.SEND_REJECTED || retries == 0) {
+            finish(request, result ?: CommandResult.SEND_NOT_FOUND)
+        } else {
+            schedule(request, RETRY_DELAY_MS) { send(request, retries - 1) }
+        }
+    }
+
+    private fun withXiaoAiRoot(action: (AccessibilityNodeInfo) -> CommandResult?): CommandResult? {
+        val root = rootInActiveWindow ?: return CommandResult.WINDOW_UNAVAILABLE
+        return try {
+            if (root.packageName?.toString() == XIAOAI_PACKAGE) action(root) else CommandResult.WINDOW_UNAVAILABLE
+        } finally {
+            recycle(root)
+        }
+    }
+
+    private fun <T : Any> withMatchingNode(
+        node: AccessibilityNodeInfo,
+        matches: (AccessibilityNodeInfo) -> Boolean,
+        action: (AccessibilityNodeInfo) -> T,
+    ): T? {
+        if (node.packageName?.toString() != XIAOAI_PACKAGE) return null
+        if (matches(node)) return action(node)
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                withMatchingNode(child, matches, action)?.let { return it }
+            } finally {
+                recycle(child)
+            }
+        }
+        return null
+    }
+
+    private fun hasControlLabel(node: AccessibilityNodeInfo, labels: Set<String>): Boolean {
+        if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) return false
+        val text = node.text?.toString()?.trim()
+        val description = node.contentDescription?.toString()?.trim()
+        return labels.any { it.equals(text, ignoreCase = true) || it.equals(description, ignoreCase = true) }
+    }
+
+    private fun isSendButton(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable || node.isEditable) return false
+        val viewId = node.viewIdResourceName.orEmpty().substringAfterLast('/')
+        return hasControlLabel(node, SEND_LABELS) ||
+            viewId.contains("send", ignoreCase = true) || viewId.contains("submit", ignoreCase = true)
+    }
+
+    @Suppress("DEPRECATION") // API 33+ no longer pools nodes. Older releases still require recycling.
+    private fun recycle(node: AccessibilityNodeInfo) = node.recycle()
+
+    companion object {
+        private const val TAG = "SuperXiaoAiBridge"
+        private const val ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
+        private const val XIAOAI_PACKAGE = "com.miui.voiceassist"
+        private const val RETRIES = 4
+        private const val RETRY_DELAY_MS = 350L
+        private val KEYBOARD_LABELS = setOf("键盘", "输入", "打字", "键盘输入", "切换到键盘", "切换到键盘输入")
+        private val SEND_LABELS = setOf("发送", "确认", "发送消息", "Send")
+
+        @Volatile
+        var instance: SuperXiaoAiBridgeService? = null
+            private set
+    }
+}

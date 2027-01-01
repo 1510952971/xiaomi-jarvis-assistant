@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/tvDotOrb"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@android:drawable/btn_default"
+        android:backgroundTint="#CC2563EB"
+        android:gravity="center"
+        android:text="J"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/llDotPanel"
+        android:layout_width="270dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:background="#F5FFFFFF"
+        android:elevation="8dp"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Jarvis 悬浮 Dot"
+            android:textColor="#0F172A"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etDotPrompt"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:hint="输入事件、车票或让小爱执行的指令"
+            android:maxLines="3" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnDotSend"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="发送" />
+
+            <Button
+                android:id="@+id/btnDotOpenApp"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="打开面板" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

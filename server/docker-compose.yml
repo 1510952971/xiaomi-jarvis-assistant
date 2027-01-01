@@ -1,0 +1,20 @@
+services:
+  jarvis:
+    build: .
+    env_file: .env
+    environment:
+      JARVIS_HOST: 0.0.0.0
+      JARVIS_PORT: "18790"
+      JARVIS_DB_PATH: /app/data/jarvis.db
+    ports:
+      - "127.0.0.1:18790:18790"
+    mem_limit: 512m
+    volumes:
+      # Prepare ./data on the host for the image's non-root UID/GID 18790.
+      # From server/: sudo install -d -m 0700 -o 18790 -g 18790 ./data
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+    restart: unless-stopped

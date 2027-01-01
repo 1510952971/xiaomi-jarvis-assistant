@@ -1,0 +1,29 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Python environments, caches and local SQLite databases
+/server/.venv/
+/server/data/*.db
+/server/data/*.db-*
+/server/data/*.sqlite*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Gradle, Android Studio and APK outputs
+/android/.gradle/
+/android/.kotlin/
+/android/**/build/
+/android/local.properties
+.idea/
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+
+.DS_Store
