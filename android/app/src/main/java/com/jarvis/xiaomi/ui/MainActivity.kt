@@ -152,7 +152,9 @@ class MainActivity : AppCompatActivity() {
                         else -> "桥接测试失败（$result）。"
                     }
                 }
-                if (result == "xiaoai_input_not_found" || result == "xiaoai_send_button_not_found") {
+                if (result == "xiaoai_launch_failed" || result == "xiaoai_input_not_found" ||
+                    result == "xiaoai_send_button_not_found"
+                ) {
                     showXiaoAiDiagnostics(message, uiDump)
                 } else {
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
@@ -166,7 +168,7 @@ class MainActivity : AppCompatActivity() {
     private fun showXiaoAiDiagnostics(message: String, uiDump: String?) {
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("超级小爱桥接诊断")
-            .setMessage("$message\n\n${uiDump ?: "没有可用的节点摘要。"}")
+            .setMessage("$message\n\n${uiDump ?: "没有可用的诊断信息。"}")
             .setNegativeButton("关闭", null)
         if (uiDump != null) {
             dialog.setNeutralButton("复制节点信息") { _, _ ->

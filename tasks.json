@@ -227,6 +227,33 @@
       "status": "done",
       "attempts": 1,
       "notes": "两阶段验收通过：仅修改4个允许文件，所有Intent已锁定com.miui.voiceassist并新增节点诊断复制弹窗，XML校验通过"
+    },
+    {
+      "id": "T9",
+      "phase": "android-xiaoai-fix",
+      "title": "补全 com.miui.voiceassist 定向 ACTION_ASSIST 拉起与导出 Activity 诊断",
+      "goal": "T8 移除了无包名 ASSIST 后，由于只保留了 CATEGORY_LAUNCHER 和 VOICE_ASSIST+setPackage，导致 HyperOS 上报 xiaoai_launch_failed（无法打开超级小爱）。请修改 android/ 解决：1) 在 SuperXiaoAiBridgeService.launchSuperXiaoAi() 中优先尝试 Intent(Intent.ACTION_ASSIST).setPackage(\"com.miui.voiceassist\") 与 Intent(Intent.ACTION_VOICE_COMMAND).setPackage(\"com.miui.voiceassist\")，再尝试 getLaunchIntentForPackage(\"com.miui.voiceassist\")、ACTION_VOICE_ASSIST.setPackage(\"com.miui.voiceassist\")，以及通过 packageManager.getPackageInfo(\"com.miui.voiceassist\", PackageManager.GET_ACTIVITIES) 动态发现的 exported=true 入口 Activity（排除 CTAAlertActivity/Settings 类页面优先）；2) 若所有拉起均失败，将 lastLaunchFailure 异常信息与包内 exported Activity 列表写入 lastUiDump；3) 在 DeviceActionExecutor 与 MainActivity 中，当结果为 xiaoai_launch_failed 时也弹出带「复制节点信息」的诊断弹窗（不仅限 input_not_found），方便用户直接复制异常与小爱导出组件列表。",
+      "depends_on": [
+        "T8"
+      ],
+      "scope_files": [
+        "android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt",
+        "android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt",
+        "android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt"
+      ],
+      "acceptance_criteria": [
+        "launchSuperXiaoAi() 全部 Intent 仍严格限定到 com.miui.voiceassist（绝不拉起 Google），包含 ACTION_ASSIST.setPackage、ACTION_VOICE_COMMAND.setPackage 与动态 exported Activity 探测",
+        "发生 xiaoai_launch_failed 时记录详细异常与 com.miui.voiceassist 的 exported Activity 列表，并在 MainActivity 诊断弹窗展示与支持复制",
+        "修改仅限于 3 个指定文件且 Kotlin 语法编译检查通过"
+      ],
+      "verify_commands": [
+        "python3 -c \"import pathlib; s=pathlib.Path('android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt').read_text(); assert 'ACTION_ASSIST' in s and 'GET_ACTIVITIES' in s; print('XIAOAI_BRIDGE_OK')\""
+      ],
+      "model_hint": "gpt-6.2-sol-low",
+      "fresh_chat": true,
+      "status": "done",
+      "attempts": 1,
+      "notes": "两阶段验收通过：仅修改3个允许文件，补全定向ASSIST、动态导出Activity探测与异常诊断复制弹窗"
     }
   ]
 }

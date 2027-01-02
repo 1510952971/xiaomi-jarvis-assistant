@@ -160,7 +160,8 @@ class DeviceActionExecutor(private val context: Context) {
                 ?: return@withContext XiaoAiResult("failed", "accessibility_not_enabled")
             val response = CompletableDeferred<XiaoAiResult>()
             val callback: (SuperXiaoAiBridgeService.CommandResult) -> Unit = { result ->
-                val hasDiagnostic = result == SuperXiaoAiBridgeService.CommandResult.INPUT_NOT_FOUND ||
+                val hasDiagnostic = result == SuperXiaoAiBridgeService.CommandResult.LAUNCH_FAILED ||
+                    result == SuperXiaoAiBridgeService.CommandResult.INPUT_NOT_FOUND ||
                     result == SuperXiaoAiBridgeService.CommandResult.SEND_NOT_FOUND
                 val uiDump = if (actionId == null && hasDiagnostic) bridge.lastUiDump else null
                 val status = if (result == SuperXiaoAiBridgeService.CommandResult.SENT) "acked" else "failed"

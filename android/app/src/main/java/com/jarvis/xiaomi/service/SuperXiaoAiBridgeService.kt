@@ -2,6 +2,8 @@ package com.jarvis.xiaomi.service
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,7 +37,10 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         callback: (CommandResult) -> Unit,
     ) {
         val callbacks = mutableSetOf(callback)
-        var nextLaunch = 0
+        var launchCandidates: Iterator<Intent>? = null
+        var exportedActivities: List<ActivityInfo> = emptyList()
+        var activityQueryFailure: Exception? = null
+        var lastFailedIntent: String? = null
         var keyboardToggleClicked = false
         var lastLaunchFailure: RuntimeException? = null
     }
@@ -143,23 +148,92 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
     }
 
     private fun launchSuperXiaoAi(request: Command): Boolean {
-        val intents = listOf(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(XIAOAI_PACKAGE),
-            Intent(ACTION_VOICE_ASSIST).setPackage(XIAOAI_PACKAGE),
-        )
-        while (request.nextLaunch < intents.size) {
-            val intent = intents[request.nextLaunch++].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val candidates = request.launchCandidates ?: xiaoAiLaunchCandidates(request).iterator().also {
+            request.launchCandidates = it
+        }
+        while (candidates.hasNext()) {
+            val intent = candidates.next().setPackage(XIAOAI_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 startActivity(intent)
                 request.keyboardToggleClicked = false
                 return true
             } catch (error: RuntimeException) {
+                request.lastFailedIntent = intent.component?.flattenToShortString() ?: intent.action
                 request.lastLaunchFailure = error
             }
         }
+        lastUiDump = summarizeLaunchFailure(request)
         Log.w(TAG, "No launch attempt opened a usable Super XiaoAI window", request.lastLaunchFailure)
         return false
     }
+
+    private fun xiaoAiLaunchCandidates(request: Command): Sequence<Intent> = sequence {
+        yield(Intent(Intent.ACTION_ASSIST).setPackage(XIAOAI_PACKAGE))
+        yield(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(XIAOAI_PACKAGE))
+        val launcher = try {
+            packageManager.getLaunchIntentForPackage(XIAOAI_PACKAGE)
+        } catch (error: RuntimeException) {
+            request.lastFailedIntent = "getLaunchIntentForPackage"
+            request.lastLaunchFailure = error
+            null
+        }
+        if (launcher != null && (launcher.component == null || launcher.component?.packageName == XIAOAI_PACKAGE)) {
+            yield(launcher.setPackage(XIAOAI_PACKAGE))
+        }
+        yield(Intent(ACTION_VOICE_ASSIST).setPackage(XIAOAI_PACKAGE))
+
+        request.exportedActivities = try {
+            findExportedActivities()
+        } catch (error: PackageManager.NameNotFoundException) {
+            request.activityQueryFailure = error
+            emptyList()
+        } catch (error: RuntimeException) {
+            request.activityQueryFailure = error
+            emptyList()
+        }
+        val entryPoints = request.exportedActivities
+            .filter { activity ->
+                val name = activity.name.substringAfterLast('.')
+                activity.enabled &&
+                    !name.contains("CTAAlert", ignoreCase = true) &&
+                    !name.contains("Settings", ignoreCase = true) &&
+                    !name.contains("SettingActivity", ignoreCase = true)
+            }
+            .sortedByDescending { activity ->
+                val name = activity.name.substringAfterLast('.')
+                ENTRY_POINT_NAMES.any { name.contains(it, ignoreCase = true) }
+            }
+        for (activity in entryPoints) {
+            yield(Intent(Intent.ACTION_MAIN).setClassName(XIAOAI_PACKAGE, activity.name).setPackage(XIAOAI_PACKAGE))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun findExportedActivities(): List<ActivityInfo> =
+        packageManager.getPackageInfo(XIAOAI_PACKAGE, PackageManager.GET_ACTIVITIES)
+            .activities.orEmpty()
+            .filter { it.exported && it.packageName == XIAOAI_PACKAGE }
+            .sortedBy { it.name }
+
+    private fun summarizeLaunchFailure(request: Command): String = buildString {
+        appendLine("无法打开 $XIAOAI_PACKAGE")
+        val failure = request.lastLaunchFailure
+        if (failure != null) {
+            appendLine("最后一次启动异常（${request.lastFailedIntent}）：$failure")
+        } else {
+            appendLine("系统接受了启动请求，但未出现可用的小爱窗口。")
+        }
+        appendLine()
+        appendLine("包内导出 Activity（${request.exportedActivities.size}）：")
+        val queryFailure = request.activityQueryFailure
+        if (queryFailure != null) {
+            appendLine("读取失败：$queryFailure")
+        } else if (request.exportedActivities.isEmpty()) {
+            appendLine("未发现导出 Activity。")
+        } else {
+            request.exportedActivities.forEach { appendLine(it.name) }
+        }
+    }.trimEnd()
 
     private fun inject(request: Command, retries: Int) {
         val result = withXiaoAiRoot { root ->
@@ -193,9 +267,13 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
             schedule(request, 250L) { send(request, SEND_RETRIES) }
         } else if (retries > 0) {
             schedule(request, RETRY_DELAY_MS) { inject(request, retries - 1) }
-        } else if (result == CommandResult.WINDOW_UNAVAILABLE && launchSuperXiaoAi(request)) {
-            // The launcher can accept the intent without displaying a XiaoAI window.
-            schedule(request, 350L) { inject(request, FALLBACK_RETRIES) }
+        } else if (result == CommandResult.WINDOW_UNAVAILABLE) {
+            // Android can accept the intent without displaying a XiaoAI window.
+            if (launchSuperXiaoAi(request)) {
+                schedule(request, 350L) { inject(request, FALLBACK_RETRIES) }
+            } else {
+                finish(request, CommandResult.LAUNCH_FAILED)
+            }
         } else {
             finish(request, result)
         }
@@ -309,6 +387,7 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         private const val RETRY_DELAY_MS = 350L
         private const val MAX_UI_DUMP_NODES = 12
         private val WHITESPACE = Regex("\\s+")
+        private val ENTRY_POINT_NAMES = listOf("main", "launcher", "chat", "assistant")
         private val KEYBOARD_ID_PARTS = listOf("keyboard", "input", "text", "edit")
         private val KEYBOARD_LABELS = setOf("键盘", "输入", "打字", "键盘输入", "切换到键盘", "切换到键盘输入")
         private val SEND_LABELS = setOf("发送", "确认", "发送消息", "Send")
