@@ -20,6 +20,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class DeviceActionExecutor(private val context: Context) {
 
+    data class XiaoAiResult(val status: String, val code: String, val uiDump: String? = null)
+
     private val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     init {
@@ -132,7 +134,7 @@ class DeviceActionExecutor(private val context: Context) {
         if (command.isBlank()) return "failed" to "empty_command"
 
         val result = awaitXiaoAi(command, action.id)
-        if (result.second == "accessibility_not_enabled") {
+        if (result.code == "accessibility_not_enabled") {
             showReminderNotification(
                 DeviceAction(
                     id = action.id,
@@ -146,30 +148,31 @@ class DeviceActionExecutor(private val context: Context) {
                 )
             )
         }
-        return result
+        return result.status to result.code
     }
 
-    suspend fun testSuperXiaoAiBridge(): Pair<String, String> =
+    suspend fun testSuperXiaoAiBridge(): XiaoAiResult =
         awaitXiaoAi("你好，请介绍一下自己")
 
-    private suspend fun awaitXiaoAi(command: String, actionId: String? = null): Pair<String, String> =
+    private suspend fun awaitXiaoAi(command: String, actionId: String? = null): XiaoAiResult =
         withContext(Dispatchers.Main.immediate) {
             val bridge = SuperXiaoAiBridgeService.instance
-                ?: return@withContext "failed" to "accessibility_not_enabled"
-            val response = CompletableDeferred<SuperXiaoAiBridgeService.CommandResult>()
-            val callback: (SuperXiaoAiBridgeService.CommandResult) -> Unit = { response.complete(it) }
-            val result = try {
+                ?: return@withContext XiaoAiResult("failed", "accessibility_not_enabled")
+            val response = CompletableDeferred<XiaoAiResult>()
+            val callback: (SuperXiaoAiBridgeService.CommandResult) -> Unit = { result ->
+                val hasDiagnostic = result == SuperXiaoAiBridgeService.CommandResult.INPUT_NOT_FOUND ||
+                    result == SuperXiaoAiBridgeService.CommandResult.SEND_NOT_FOUND
+                val uiDump = if (actionId == null && hasDiagnostic) bridge.lastUiDump else null
+                val status = if (result == SuperXiaoAiBridgeService.CommandResult.SENT) "acked" else "failed"
+                response.complete(XiaoAiResult(status, result.code, uiDump))
+            }
+            try {
                 withTimeoutOrNull(XIAOAI_TIMEOUT_MS) {
                     bridge.executeCommand(command, actionId, callback)
                     response.await()
-                }
+                } ?: XiaoAiResult("failed", "xiaoai_bridge_timeout")
             } finally {
                 bridge.stopWaiting(callback)
-            }
-            when (result) {
-                SuperXiaoAiBridgeService.CommandResult.SENT -> "acked" to result.code
-                null -> "failed" to "xiaoai_bridge_timeout"
-                else -> "failed" to result.code
             }
         }
 

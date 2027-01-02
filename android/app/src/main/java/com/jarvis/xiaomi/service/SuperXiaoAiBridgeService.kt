@@ -36,6 +36,7 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
     ) {
         val callbacks = mutableSetOf(callback)
         var nextLaunch = 0
+        var keyboardToggleClicked = false
         var lastLaunchFailure: RuntimeException? = null
     }
 
@@ -43,6 +44,9 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val completedActions = LruCache<String, CommandResult>(64)
     private var active: Command? = null
+
+    var lastUiDump: String? = null
+        private set
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -87,6 +91,7 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
 
         val request = Command(command, actionId, callback)
         active = request
+        lastUiDump = null
         try {
             if (launchSuperXiaoAi(request)) {
                 schedule(request, 650L) { inject(request, FALLBACK_RETRIES) }
@@ -139,15 +144,14 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
 
     private fun launchSuperXiaoAi(request: Command): Boolean {
         val intents = listOf(
-            Intent(Intent.ACTION_ASSIST),
-            Intent(ACTION_VOICE_ASSIST),
-            Intent(ACTION_VOICE_ASSIST).setPackage(XIAOAI_PACKAGE),
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(XIAOAI_PACKAGE),
+            Intent(ACTION_VOICE_ASSIST).setPackage(XIAOAI_PACKAGE),
         )
         while (request.nextLaunch < intents.size) {
             val intent = intents[request.nextLaunch++].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 startActivity(intent)
+                request.keyboardToggleClicked = false
                 return true
             } catch (error: RuntimeException) {
                 request.lastLaunchFailure = error
@@ -170,10 +174,15 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
                 true -> null
                 false -> CommandResult.INPUT_REJECTED
                 null -> {
-                    if (retries > 0) {
-                        withMatchingNode(root, { hasControlLabel(it, KEYBOARD_LABELS) }) {
+                    if (retries == 0) {
+                        lastUiDump = summarizeVisibleNodes(root)
+                    } else if (!request.keyboardToggleClicked) {
+                        val click: (AccessibilityNodeInfo) -> Boolean = {
                             it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         }
+                        val labeledToggle = withMatchingNode(root, { hasControlLabel(it, KEYBOARD_LABELS) }, click)
+                        request.keyboardToggleClicked = labeledToggle == true ||
+                            withMatchingNode(root, ::isKeyboardToggleById, click) == true
                     }
                     CommandResult.INPUT_NOT_FOUND
                 }
@@ -185,7 +194,7 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         } else if (retries > 0) {
             schedule(request, RETRY_DELAY_MS) { inject(request, retries - 1) }
         } else if (result == CommandResult.WINDOW_UNAVAILABLE && launchSuperXiaoAi(request)) {
-            // A system default assistant can accept the intent without opening XiaoAI.
+            // The launcher can accept the intent without displaying a XiaoAI window.
             schedule(request, 350L) { inject(request, FALLBACK_RETRIES) }
         } else {
             finish(request, result)
@@ -199,6 +208,7 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
             }
             if (inputMatches != true) {
                 return@withXiaoAiRoot if (inputMatches == null) {
+                    if (retries == 0) lastUiDump = summarizeVisibleNodes(root)
                     CommandResult.INPUT_NOT_FOUND
                 } else {
                     CommandResult.INPUT_CHANGED
@@ -210,7 +220,10 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
             when (clicked) {
                 true -> CommandResult.SENT
                 false -> CommandResult.SEND_REJECTED
-                null -> CommandResult.SEND_NOT_FOUND
+                null -> {
+                    if (retries == 0) lastUiDump = summarizeVisibleNodes(root)
+                    CommandResult.SEND_NOT_FOUND
+                }
             }
         }
         if (result == CommandResult.SENT || result == CommandResult.SEND_REJECTED || retries == 0) {
@@ -232,10 +245,10 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
     private fun <T : Any> withMatchingNode(
         node: AccessibilityNodeInfo,
         matches: (AccessibilityNodeInfo) -> Boolean,
-        action: (AccessibilityNodeInfo) -> T,
+        action: (AccessibilityNodeInfo) -> T?,
     ): T? {
         if (node.packageName?.toString() != XIAOAI_PACKAGE) return null
-        if (matches(node)) return action(node)
+        if (matches(node)) action(node)?.let { return it }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             try {
@@ -245,6 +258,29 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
             }
         }
         return null
+    }
+
+    private fun summarizeVisibleNodes(root: AccessibilityNodeInfo): String {
+        val lines = mutableListOf<String>()
+        withMatchingNode(root, { it.isVisibleToUser }) { node ->
+            val text = if (node.isPassword) "[已隐藏]" else summarize(node.text)
+            val description = if (node.isPassword) "[已隐藏]" else summarize(node.contentDescription)
+            lines += "class=${summarize(node.className)} | id=${summarize(node.viewIdResourceName)} " +
+                "| text=$text | desc=$description"
+            true.takeIf { lines.size == MAX_UI_DUMP_NODES }
+        }
+        return lines.joinToString("\n").ifEmpty { "当前小爱窗口没有可见的无障碍节点。" }
+    }
+
+    private fun summarize(value: CharSequence?): String =
+        value?.toString()?.replace(WHITESPACE, " ")?.trim()?.take(96)?.ifEmpty { "—" } ?: "—"
+
+    private fun isKeyboardToggleById(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable || node.isEditable || isSendButton(node)) {
+            return false
+        }
+        val id = node.viewIdResourceName.orEmpty().substringAfterLast('/')
+        return KEYBOARD_ID_PARTS.any { id.contains(it, ignoreCase = true) }
     }
 
     private fun hasControlLabel(node: AccessibilityNodeInfo, labels: Set<String>): Boolean {
@@ -271,6 +307,9 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         private const val SEND_RETRIES = 3
         private const val FALLBACK_RETRIES = 2
         private const val RETRY_DELAY_MS = 350L
+        private const val MAX_UI_DUMP_NODES = 12
+        private val WHITESPACE = Regex("\\s+")
+        private val KEYBOARD_ID_PARTS = listOf("keyboard", "input", "text", "edit")
         private val KEYBOARD_LABELS = setOf("键盘", "输入", "打字", "键盘输入", "切换到键盘", "切换到键盘输入")
         private val SEND_LABELS = setOf("发送", "确认", "发送消息", "Send")
 

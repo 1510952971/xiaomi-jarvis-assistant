@@ -2,12 +2,16 @@ package com.jarvis.xiaomi.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -128,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnTestXiaoAi.isEnabled = false
         scope.launch {
             try {
-                val (status, result) = executor.testSuperXiaoAiBridge()
+                val (status, result, uiDump) = executor.testSuperXiaoAiBridge()
                 val message = if (status == "acked") {
                     "测试指令已通过超级小爱界面发送，请查看小爱回复。"
                 } else {
@@ -148,11 +152,35 @@ class MainActivity : AppCompatActivity() {
                         else -> "桥接测试失败（$result）。"
                     }
                 }
-                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                if (result == "xiaoai_input_not_found" || result == "xiaoai_send_button_not_found") {
+                    showXiaoAiDiagnostics(message, uiDump)
+                } else {
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                }
             } finally {
                 binding.btnTestXiaoAi.isEnabled = true
             }
         }
+    }
+
+    private fun showXiaoAiDiagnostics(message: String, uiDump: String?) {
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("超级小爱桥接诊断")
+            .setMessage("$message\n\n${uiDump ?: "没有可用的节点摘要。"}")
+            .setNegativeButton("关闭", null)
+        if (uiDump != null) {
+            dialog.setNeutralButton("复制节点信息") { _, _ ->
+                val clip = ClipData.newPlainText("超级小爱节点诊断", uiDump)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                Toast.makeText(this, "已复制节点信息", Toast.LENGTH_SHORT).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun showBackgroundSettings() {

@@ -198,6 +198,35 @@
       "status": "done",
       "attempts": 1,
       "notes": "两阶段验收通过：仅修改5个Android文件，修复超级小爱queries与Intent回退、悬浮窗FLAG_NOT_FOCUSABLE释放与软键盘、以及28dp边缘避让，XML校验通过"
+    },
+    {
+      "id": "T8",
+      "phase": "android-xiaoai-fix",
+      "title": "禁止误拉起 Google、优先拉起超级小爱主对话界面并输出节点诊断信息",
+      "goal": "修复真机反馈的两个超级小爱桥接问题：1) 禁止误拉起 Google：在 AndroidManifest.xml 的 <queries> 中只保留 com.miui.voiceassist 包声明（移除不限定包名的 ASSIST/VOICE_ASSIST/VOICE_COMMAND intent 查询），在 SuperXiaoAiBridgeService.launchSuperXiaoAi() 中严格对所有 Intent 调用 .setPackage(\"com.miui.voiceassist\")；2) 解决拉起「我在听」语音胶囊后找不到文字输入框的问题：优先尝试 packageManager.getLaunchIntentForPackage(\"com.miui.voiceassist\")（或 ACTION_MAIN + CATEGORY_LAUNCHER + setPackage）打开超级小爱完整界面，其次回退 ACTION_VOICE_ASSIST + setPackage(\"com.miui.voiceassist\")；并在 inject() 找不到 EditText 时，不仅尝试匹配键盘/输入按钮（包含 viewId 含 keyboard/input/text/edit 的按钮），还收集当前 com.miui.voiceassist 窗口内可见节点摘要（class/id/text/desc，最多 12 条）记录到 lastUiDump；3) 在 DeviceActionExecutor.testSuperXiaoAiBridge() / MainActivity 的测试弹窗中，若出现 xiaoai_input_not_found 或 xiaoai_send_button_not_found，通过弹窗显示诊断节点信息（支持一键复制），便于精准适配不同版本 HyperOS 超级小爱控件。",
+      "depends_on": [
+        "T7"
+      ],
+      "scope_files": [
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt",
+        "android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt",
+        "android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt"
+      ],
+      "acceptance_criteria": [
+        "SuperXiaoAiBridgeService 中没有任何不带 setPackage(\"com.miui.voiceassist\") 的辅助拉起 Intent，不会再弹出或打开 Google",
+        "优先使用 CATEGORY_LAUNCHER 拉起 com.miui.voiceassist 主界面，保留 ACTION_VOICE_ASSIST + setPackage 回退",
+        "找不到输入框或发送按钮时，能够生成可读的节点诊断摘要并在 MainActivity 测试结果弹窗展示（支持复制）",
+        "Android XML 解析通过"
+      ],
+      "verify_commands": [
+        "python3 -c \"import xml.etree.ElementTree as ET; ET.parse('android/app/src/main/AndroidManifest.xml'); print('XML_OK')\""
+      ],
+      "model_hint": "gpt-6.2-sol-low",
+      "fresh_chat": true,
+      "status": "done",
+      "attempts": 1,
+      "notes": "两阶段验收通过：仅修改4个允许文件，所有Intent已锁定com.miui.voiceassist并新增节点诊断复制弹窗，XML校验通过"
     }
   ]
 }

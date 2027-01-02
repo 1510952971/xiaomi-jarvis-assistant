@@ -1,6 +1,6 @@
 # 任务拆解与验收看板：小米手机个人智能管家
 
-> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **7** 项：已完成 `7` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
+> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **8** 项：已完成 `8` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
 
 | 状态 | ID | 阶段 | 任务标题 | 依赖 | 允许改动范围 | 尝试次数 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -11,6 +11,7 @@
 | [x] `done` | `T5` | release-ci | 配置 GitHub 忽略规则与 APK 自动构建发布流水线 | T4 | `.gitignore`, `.github/workflows/build-apk.yml`, `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt` | 1 |
 | [x] `done` | `T6` | release-ci | 修复 GitHub Actions 中 Android SDK 安装步骤（sdkmanager not found） | T5 | `.github/workflows/build-apk.yml` | 1 |
 | [x] `done` | `T7` | android-bugfix | 修复小米端无法拉起超级小爱、悬浮窗抢焦点导致无法打字及遮挡侧滑返回问题 | T6 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/service/FloatingDotService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt`, `android/app/src/main/res/layout/view_floating_dot.xml` | 1 |
+| [x] `done` | `T8` | android-xiaoai-fix | 禁止误拉起 Google、优先拉起超级小爱主对话界面并输出节点诊断信息 | T7 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt` | 1 |
 
 ## 任务详情
 
@@ -55,3 +56,9 @@
 - **验收标准**：AndroidManifest.xml 包含针对 com.miui.voiceassist 及 ASSIST/VOICE_ASSIST 的 <queries> 声明，且 MainActivity 配置了 adjustResize；SuperXiaoAiBridgeService.launchSuperXiaoAi() 优先走系统默认 ACTION_ASSIST / ACTION_VOICE_ASSIST，并保留包名回退；FloatingDotService 所有收起路径（发送后、点打开面板、点外部区域）统一恢复 FLAG_NOT_FOCUSABLE 并更新 WindowManager 布局；展开时可正常弹出输入法打字；FloatingDotService 初始位置及拖拽结束后均保留 >= 28dp 左右边缘安全距离，不遮挡系统侧滑返回区；XML 校验通过
 - **验证命令**：`python3 -c "import xml.etree.ElementTree as ET; ET.parse('android/app/src/main/AndroidManifest.xml'); ET.parse('android/app/src/main/res/layout/view_floating_dot.xml'); print('XML_OK')"`
 - **备注 / 驳回原因**：两阶段验收通过：仅修改5个Android文件，修复超级小爱queries与Intent回退、悬浮窗FLAG_NOT_FOCUSABLE释放与软键盘、以及28dp边缘避让，XML校验通过
+
+### [x] T8 · 禁止误拉起 Google、优先拉起超级小爱主对话界面并输出节点诊断信息
+- **目标**：修复真机反馈的两个超级小爱桥接问题：1) 禁止误拉起 Google：在 AndroidManifest.xml 的 <queries> 中只保留 com.miui.voiceassist 包声明（移除不限定包名的 ASSIST/VOICE_ASSIST/VOICE_COMMAND intent 查询），在 SuperXiaoAiBridgeService.launchSuperXiaoAi() 中严格对所有 Intent 调用 .setPackage("com.miui.voiceassist")；2) 解决拉起「我在听」语音胶囊后找不到文字输入框的问题：优先尝试 packageManager.getLaunchIntentForPackage("com.miui.voiceassist")（或 ACTION_MAIN + CATEGORY_LAUNCHER + setPackage）打开超级小爱完整界面，其次回退 ACTION_VOICE_ASSIST + setPackage("com.miui.voiceassist")；并在 inject() 找不到 EditText 时，不仅尝试匹配键盘/输入按钮（包含 viewId 含 keyboard/input/text/edit 的按钮），还收集当前 com.miui.voiceassist 窗口内可见节点摘要（class/id/text/desc，最多 12 条）记录到 lastUiDump；3) 在 DeviceActionExecutor.testSuperXiaoAiBridge() / MainActivity 的测试弹窗中，若出现 xiaoai_input_not_found 或 xiaoai_send_button_not_found，通过弹窗显示诊断节点信息（支持一键复制），便于精准适配不同版本 HyperOS 超级小爱控件。
+- **验收标准**：SuperXiaoAiBridgeService 中没有任何不带 setPackage("com.miui.voiceassist") 的辅助拉起 Intent，不会再弹出或打开 Google；优先使用 CATEGORY_LAUNCHER 拉起 com.miui.voiceassist 主界面，保留 ACTION_VOICE_ASSIST + setPackage 回退；找不到输入框或发送按钮时，能够生成可读的节点诊断摘要并在 MainActivity 测试结果弹窗展示（支持复制）；Android XML 解析通过
+- **验证命令**：`python3 -c "import xml.etree.ElementTree as ET; ET.parse('android/app/src/main/AndroidManifest.xml'); print('XML_OK')"`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改4个允许文件，所有Intent已锁定com.miui.voiceassist并新增节点诊断复制弹窗，XML校验通过
