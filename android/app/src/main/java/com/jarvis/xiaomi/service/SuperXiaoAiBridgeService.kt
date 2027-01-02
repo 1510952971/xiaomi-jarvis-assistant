@@ -35,6 +35,8 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         callback: (CommandResult) -> Unit,
     ) {
         val callbacks = mutableSetOf(callback)
+        var nextLaunch = 0
+        var lastLaunchFailure: RuntimeException? = null
     }
 
     // The active command, its callbacks and all window operations live on the main looper.
@@ -86,8 +88,8 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         val request = Command(command, actionId, callback)
         active = request
         try {
-            if (launchSuperXiaoAi()) {
-                schedule(request, 900L) { inject(request, RETRIES) }
+            if (launchSuperXiaoAi(request)) {
+                schedule(request, 650L) { inject(request, FALLBACK_RETRIES) }
             } else {
                 finish(request, CommandResult.LAUNCH_FAILED)
             }
@@ -135,18 +137,24 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         finish(request, CommandResult.BRIDGE_ERROR)
     }
 
-    private fun launchSuperXiaoAi(): Boolean {
-        val voiceIntent = Intent(ACTION_VOICE_ASSIST)
-            .setPackage(XIAOAI_PACKAGE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { startActivity(voiceIntent) }.isSuccess) return true
-
-        // A package-scoped launcher intent also works when package visibility limits queries.
-        val launcherIntent = Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-            .setPackage(XIAOAI_PACKAGE)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { startActivity(launcherIntent) }.isSuccess
+    private fun launchSuperXiaoAi(request: Command): Boolean {
+        val intents = listOf(
+            Intent(Intent.ACTION_ASSIST),
+            Intent(ACTION_VOICE_ASSIST),
+            Intent(ACTION_VOICE_ASSIST).setPackage(XIAOAI_PACKAGE),
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(XIAOAI_PACKAGE),
+        )
+        while (request.nextLaunch < intents.size) {
+            val intent = intents[request.nextLaunch++].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                startActivity(intent)
+                return true
+            } catch (error: RuntimeException) {
+                request.lastLaunchFailure = error
+            }
+        }
+        Log.w(TAG, "No launch attempt opened a usable Super XiaoAI window", request.lastLaunchFailure)
+        return false
     }
 
     private fun inject(request: Command, retries: Int) {
@@ -173,9 +181,12 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         }
 
         if (result == null) {
-            schedule(request, 250L) { send(request, RETRIES) }
+            schedule(request, 250L) { send(request, SEND_RETRIES) }
         } else if (retries > 0) {
             schedule(request, RETRY_DELAY_MS) { inject(request, retries - 1) }
+        } else if (result == CommandResult.WINDOW_UNAVAILABLE && launchSuperXiaoAi(request)) {
+            // A system default assistant can accept the intent without opening XiaoAI.
+            schedule(request, 350L) { inject(request, FALLBACK_RETRIES) }
         } else {
             finish(request, result)
         }
@@ -257,7 +268,8 @@ class SuperXiaoAiBridgeService : AccessibilityService() {
         private const val TAG = "SuperXiaoAiBridge"
         private const val ACTION_VOICE_ASSIST = "android.intent.action.VOICE_ASSIST"
         private const val XIAOAI_PACKAGE = "com.miui.voiceassist"
-        private const val RETRIES = 4
+        private const val SEND_RETRIES = 3
+        private const val FALLBACK_RETRIES = 2
         private const val RETRY_DELAY_MS = 350L
         private val KEYBOARD_LABELS = setOf("键盘", "输入", "打字", "键盘输入", "切换到键盘", "切换到键盘输入")
         private val SEND_LABELS = setOf("发送", "确认", "发送消息", "Send")

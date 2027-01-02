@@ -1,6 +1,6 @@
 # 任务拆解与验收看板：小米手机个人智能管家
 
-> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **6** 项：已完成 `6` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
+> 由 `task_ctl.py` 自动根据 `tasks.json` 生成。总计 **7** 项：已完成 `7` | 进行中 `0` | 待验收 `0` | 返工 `0` | 待办 `0` | 阻塞 `0`
 
 | 状态 | ID | 阶段 | 任务标题 | 依赖 | 允许改动范围 | 尝试次数 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -10,6 +10,7 @@
 | [x] `done` | `T4` | deploy-audit | 服务器共存部署检查与使用文档收尾 | T3 | `server/docker-compose.yml`, `server/deploy/nginx-jarvis.conf.example`, `README.md`, `android/README.md` | 1 |
 | [x] `done` | `T5` | release-ci | 配置 GitHub 忽略规则与 APK 自动构建发布流水线 | T4 | `.gitignore`, `.github/workflows/build-apk.yml`, `android/app/build.gradle.kts`, `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/executor/DeviceActionExecutor.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt` | 1 |
 | [x] `done` | `T6` | release-ci | 修复 GitHub Actions 中 Android SDK 安装步骤（sdkmanager not found） | T5 | `.github/workflows/build-apk.yml` | 1 |
+| [x] `done` | `T7` | android-bugfix | 修复小米端无法拉起超级小爱、悬浮窗抢焦点导致无法打字及遮挡侧滑返回问题 | T6 | `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/jarvis/xiaomi/service/SuperXiaoAiBridgeService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/service/FloatingDotService.kt`, `android/app/src/main/java/com/jarvis/xiaomi/ui/MainActivity.kt`, `android/app/src/main/res/layout/view_floating_dot.xml` | 1 |
 
 ## 任务详情
 
@@ -48,3 +49,9 @@
 - **验收标准**：.github/workflows/build-apk.yml 显式通过 android-actions/setup-android@v3（或正确的 ANDROID_HOME cmdline-tools 路径）提供 sdkmanager 并自动接受协议；YAML 语法合法且保留 artifact 上传与 latest-apk Release 发布步骤
 - **验证命令**：`python3 -c "import pathlib; t=pathlib.Path('.github/workflows/build-apk.yml').read_text(); assert 'setup-android' in t or 'cmdline-tools' in t; assert 'assembleDebug' in t; print('WORKFLOW_FIXED')"`
 - **备注 / 驳回原因**：已加入 android-actions/setup-android@v3，WORKFLOW_FIXED 校验通过
+
+### [x] T7 · 修复小米端无法拉起超级小爱、悬浮窗抢焦点导致无法打字及遮挡侧滑返回问题
+- **目标**：根据真机实测反馈修复 android/ 的 3 个核心问题：1) 无法打开超级小爱：在 AndroidManifest.xml 添加 <queries>（声明 com.miui.voiceassist 与 ACTION_ASSIST / ACTION_VOICE_ASSIST / ACTION_VOICE_COMMAND），在 SuperXiaoAiBridgeService.launchSuperXiaoAi() 中依次尝试 ACTION_ASSIST（不强绑包名）、ACTION_VOICE_ASSIST（不强绑包名）、ACTION_VOICE_ASSIST+com.miui.voiceassist、CATEGORY_LAUNCHER+com.miui.voiceassist，且记录最后异常信息以便诊断；在 MainActivity 自启动说明中补充小米「后台弹出界面」权限跳转支持；2) 输入框无法打字：修复 FloatingDotService 点击打开面板按钮/外部区域后未恢复 FLAG_NOT_FOCUSABLE 的焦点泄漏 Bug，收起面板统一走 collapsePanel() 恢复 FLAG_NOT_FOCUSABLE；展开面板时用 FLAG_NOT_TOUCH_MODAL | FLAG_WATCH_OUTSIDE_TOUCH 并请求 etDotPrompt 焦点及弹出软键盘，点击外部自动收起；MainActivity 在 Manifest 中加上 windowSoftInputMode=adjustResize；3) 悬浮窗导致右侧边向左滑返回失效：将悬浮球折叠态尺寸缩小为 44dp 圆角按钮，并在初始定位和拖拽 ACTION_UP 后自动约束 x 坐标至少距离屏幕左右边缘 28dp（避开 HyperOS 侧边返回手势识别区），避免吞掉侧滑手势。
+- **验收标准**：AndroidManifest.xml 包含针对 com.miui.voiceassist 及 ASSIST/VOICE_ASSIST 的 <queries> 声明，且 MainActivity 配置了 adjustResize；SuperXiaoAiBridgeService.launchSuperXiaoAi() 优先走系统默认 ACTION_ASSIST / ACTION_VOICE_ASSIST，并保留包名回退；FloatingDotService 所有收起路径（发送后、点打开面板、点外部区域）统一恢复 FLAG_NOT_FOCUSABLE 并更新 WindowManager 布局；展开时可正常弹出输入法打字；FloatingDotService 初始位置及拖拽结束后均保留 >= 28dp 左右边缘安全距离，不遮挡系统侧滑返回区；XML 校验通过
+- **验证命令**：`python3 -c "import xml.etree.ElementTree as ET; ET.parse('android/app/src/main/AndroidManifest.xml'); ET.parse('android/app/src/main/res/layout/view_floating_dot.xml'); print('XML_OK')"`
+- **备注 / 驳回原因**：两阶段验收通过：仅修改5个Android文件，修复超级小爱queries与Intent回退、悬浮窗FLAG_NOT_FOCUSABLE释放与软键盘、以及28dp边缘避让，XML校验通过

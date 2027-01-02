@@ -159,15 +159,30 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle("自启动 / 省电策略")
             .setMessage(
-                "在小米应用信息或系统设置中，为 Jarvis 开启「后台自启动」，并将「省电策略」设为「无限制」。" +
-                    "\n\n如果应用信息没有这些入口，可在系统设置中搜索「自启动」或「应用省电」。",
+                "为 Jarvis 开启「后台自启动」，并将「省电策略」设为「无限制」。" +
+                    "\n\n若超级小爱无法从后台打开，进入「权限管理 → 其他权限」，允许「后台弹出界面」。部分机型显示为「后台弹出窗口」。",
             )
             .setPositiveButton("打开应用信息") { _, _ ->
                 openBackgroundSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             }
-            .setNeutralButton("电池设置") { _, _ -> openBackgroundSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS) }
-            .setNegativeButton("关闭", null)
+            .setNeutralButton("后台弹出界面权限") { _, _ -> openXiaomiPermissions() }
+            .setNegativeButton("电池设置") { _, _ ->
+                openBackgroundSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            }
             .show()
+    }
+
+    private fun openXiaomiPermissions() {
+        val intent = Intent("miui.intent.action.APP_PERM_EDITOR")
+            .setPackage("com.miui.securitycenter")
+            .putExtra("extra_pkgname", packageName)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            openBackgroundSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        } catch (_: SecurityException) {
+            openBackgroundSettings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        }
     }
 
     private fun openBackgroundSettings(action: String) {
